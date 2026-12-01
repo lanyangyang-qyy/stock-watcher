@@ -71,6 +71,84 @@ public class MarketController {
         return result;
     }
 
+    /**
+     * 股票模糊搜索（代码/名称/拼音简拼）。GET /api/search?q=gfxc
+     * 数据源：腾讯 smartbox 联想接口（GBK 编码），仅返回沪深A股
+     */
+    @GetMapping("/search")
+    public Map<String, Object> search(@org.springframework.web.bind.annotation.RequestParam String q) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        try {
+            // smartbox 要求 UTF-8 编码的查询串（GBK 反而返回空）；返回体的非ASCII均为 Unicode 转义序列
+            // 注意：必须用 URI 对象直传，避免 RestTemplate 把已编码的 % 序列二次编码导致中文查询失败
+            String url = "https://smartbox.gtimg.cn/s3/?v=2&q=" + java.net.URLEncoder.encode(q, "UTF-8") + "&t=all";
+            org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
+            headers.set("User-Agent", "Mozilla/5.0");
+            headers.set("Referer", "https://gu.qq.com/");
+            byte[] bytes = restTemplateBytes(java.net.URI.create(url), headers);
+            String body = new String(bytes, java.nio.charset.Charset.forName("GBK"));
+            if (body.startsWith("v_hint=\"")) {
+                body = body.substring(8, body.lastIndexOf('"'));
+            }
+            // 条目以 ^ 分隔，字段以 ~ 分隔：market~code~name~pinyin~type
+            for (String entry : body.split("\\^")) {
+                String[] f = entry.split("~");
+                if (f.length < 4) {
+                    continue;
+                }
+                String market = f[0].toLowerCase();
+                if (!market.equals("sz") && !market.equals("sh")) {
+                    continue; // 只保留沪深股票，过滤基金/REIT等
+                }
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("tencentCode", market + f[1]);
+                item.put("code", f[1]);
+                item.put("name", unescape(f[2]));
+                item.put("marketTag", market.equals("sh") ? "沪A" : "深A");
+                list.add(item);
+            }
+        } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger(MarketController.class)
+                    .error("模糊搜索失败: {}", e.getMessage());
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("count", list.size());
+        result.put("items", list);
+        return result;
+    }
+
+    private byte[] restTemplateBytes(java.net.URI uri, org.springframework.http.HttpHeaders headers) throws Exception {
+        return new org.springframework.web.client.RestTemplate().exchange(uri, org.springframework.http.HttpMethod.GET,
+                new org.springframework.http.HttpEntity<>(headers), byte[].class).getBody();
+    }
+
+    /**
+     * 还原 smartbox 返回中的转义字符。
+     * 注意：源码中不能出现反斜杠紧挨 u 的字面序列（javac 会当作 Unicode 转义），
+     * 因此这里用 charAt 比较，不用正则。
+     */
+    private String unescape(String s) {
+        if (s == null || s.isEmpty()) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            // 反斜杠 + u + 4位十六进制 → 还原为字符
+            if (c == 92 && i + 5 < s.length() && s.charAt(i + 1) == 'u') {
+                try {
+                    sb.append((char) Integer.parseInt(s.substring(i + 2, i + 6), 16));
+                    i += 5;
+                    continue;
+                } catch (NumberFormatException ignore) {
+                    // 非合法十六进制，按原字符输出
+                }
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
     /** 三阶段选股 + 评分（同步执行，约需数秒） */
     @GetMapping("/analysis")
     public Map<String, Object> analysis() {

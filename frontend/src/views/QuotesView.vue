@@ -27,6 +27,11 @@
         <div class="stock-line2">成交额 {{ (q.amount / 10000).toFixed(1) }}亿 · 高 {{ q.high.toFixed(2) }} · 低 {{ q.low.toFixed(2) }}</div>
       </div>
       <div class="stock-right">
+        <svg v-if="sparks[q.tencentCode]" width="80" height="28" viewBox="0 0 80 28">
+          <polyline :points="sparkPoints(sparks[q.tencentCode])" fill="none"
+            :stroke="q.changePct >= 0 ? '#ee0a24' : '#07c160'" stroke-width="1.5" />
+        </svg>
+        <div v-else style="height: 28px"></div>
         <div class="stock-price" :class="cls(q.changePct)">{{ q.price.toFixed(2) }}</div>
         <div class="pct-pill" :class="pill(q.changePct)">{{ fmtPct(q.changePct) }}</div>
       </div>
@@ -39,17 +44,37 @@
       </van-button>
     </div>
 
-    <!-- 添加弹窗 -->
-    <van-popup :show="showAdd" round position="bottom" :style="{ paddingBottom: '24px' }" @close="showAdd = false">
-      <div style="padding: 16px">
-        <div style="font-weight: 700; margin-bottom: 10px">添加观察标的</div>
-        <van-field v-model="input" placeholder="输入代码：sz000859 / sh600519 / 000859 均可" clearable />
-        <div style="color: #969799; font-size: 11px; margin: 6px 2px">
-          规则：6 开头自动识别沪市(sh)，其余深市(sz)；指数代码亦可添加
+    <!-- 添加：右侧抽屉 + 模糊搜索 -->
+    <van-popup :show="showAdd" position="right" :style="{ width: '82%', height: '100%' }" @close="showAdd = false">
+      <div class="drawer">
+        <div class="drawer-head">
+          <span class="drawer-title">搜索股票 <van-tag type="primary">全市场</van-tag></span>
+          <van-icon name="cross" class="drawer-close" @click="showAdd = false" />
         </div>
-        <van-button type="primary" block round style="margin-top: 10px" :loading="adding" @click="addCode">
-          确认添加
-        </van-button>
+        <van-search v-model="input" placeholder="代码 / 名称 / 拼音简拼" @update:model-value="onSearch" />
+
+        <div v-if="!input && recent.length" class="recent">
+          <div class="recent-head"><van-icon name="under-way-o" /> 最近搜索 <span class="recent-clear" @click="clearRecent">清空</span></div>
+          <div v-for="r in recent" :key="r.tencentCode" class="search-row">
+            <van-tag :type="r.tencentCode.startsWith('sh') ? 'danger' : 'primary'" plain size="small">{{ r.marketTag }}</van-tag>
+            <span class="s-name">{{ r.name }}</span>
+            <span class="s-code">{{ r.code }}</span>
+          </div>
+        </div>
+
+        <div v-if="!input && !recent.length" class="search-hint">输入代码 / 名称 / 拼音简拼搜索（如 000859、茅台、gfxc）</div>
+
+        <div v-if="input">
+          <van-loading v-if="searching" style="padding: 20px" />
+          <van-empty v-else-if="!results.length" description="没有匹配结果" image="search" />
+          <div v-for="r in results" :key="r.tencentCode" class="search-row">
+            <van-tag :type="r.tencentCode.startsWith('sh') ? 'danger' : 'primary'" plain size="small">{{ r.marketTag }}</van-tag>
+            <span class="s-name">{{ r.name }}</span>
+            <span class="s-code">{{ r.code }}</span>
+            <van-icon v-if="inPool(r.tencentCode)" name="checked" color="#07c160" class="add-done" />
+            <van-icon v-else name="plus" class="add-btn" @click="addSearched(r)" />
+          </div>
+        </div>
       </div>
     </van-popup>
   </div>
@@ -65,13 +90,16 @@ const DEFAULT_POOL = ['sz000859', 'sz003038', 'sz002180', 'sz002840']
 const LS_KEY = 'watch_pool_codes'
 
 const loading = ref(false)
-const adding = ref(false)
 const quotes = ref([])
 const showAdd = ref(false)
 const input = ref('')
+const searching = ref(false)
+const results = ref([])
+const recent = ref(JSON.parse(localStorage.getItem('recent_search') || '[]'))
 const updateTime = ref('--')
 const notice = ref('数据可能延迟，仅供参考，不构成投资建议')
 let timer = null
+let searchTimer = null
 
 // 观察池代码（localStorage 持久化）
 const poolCodes = ref(JSON.parse(localStorage.getItem(LS_KEY) || 'null') || [...DEFAULT_POOL])
@@ -86,45 +114,61 @@ const fmtPct = (pct) => `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`
 const pill = (pct) => (pct > 0 ? 'pill-up' : pct < 0 ? 'pill-down' : 'pill-flat')
 const tileCls = (pct) => (pct > 0 ? 'tile-up' : pct < 0 ? 'tile-down' : 'tile-flat')
 
-// 输入规范化：去掉前缀后须为6位数字；6开头→sh，其余→sz
-function normalize(raw) {
-  let c = raw.trim().toLowerCase().replace(/^sh|^sz/, '')
-  if (!/^\d{6}$/.test(c)) return null
-  return (c.startsWith('6') ? 'sh' : 'sz') + c
-}
-
 function openAdd() {
   input.value = ''
+  results.value = []
   showAdd.value = true
 }
 
-async function addCode() {
-  const code = normalize(input.value)
-  if (!code) {
-    showFailToast('格式不对：请输入6位数字代码')
+const inPool = (code) => poolCodes.value.includes(code)
+
+// 模糊搜索（300ms 防抖）
+function onSearch(val) {
+  clearTimeout(searchTimer)
+  const kw = (val || '').trim()
+  if (!kw) {
+    results.value = []
+    searching.value = false
     return
   }
-  if (INDEX_CODES.includes(code) || poolCodes.value.includes(code)) {
-    showFailToast('该标的已在监控清单中')
-    return
-  }
-  adding.value = true
-  try {
-    // 校验代码有效性：能取到行情才允许加入
-    const data = await get(`/api/quotes?codes=${code}`)
-    const hit = (data.quotes || []).find((q) => q.tencentCode === code)
-    if (!hit) {
-      showFailToast('代码无效或无行情数据')
-      return
+  searching.value = true
+  searchTimer = setTimeout(async () => {
+    try {
+      const data = await get(`/api/search?q=${encodeURIComponent(kw)}`)
+      // 保持最新请求的结果（防抖后仍可能乱序返回）
+      if (kw === input.value.trim()) {
+        results.value = data.items || []
+        searching.value = false
+      }
+    } catch {
+      searching.value = false
     }
-    poolCodes.value.push(code)
-    savePool()
-    showAdd.value = false
-    showSuccessToast(`已添加 ${hit.name}`)
-    await load()
-  } finally {
-    adding.value = false
+  }, 300)
+}
+
+// 搜索结果一键加入观察池（直接用搜索返回的带前缀代码，无需二次校验）
+async function addSearched(r) {
+  if (poolCodes.value.includes(r.tencentCode)) return
+  // 先校验行情有效性
+  const data = await get(`/api/quotes?codes=${r.tencentCode}`)
+  const hit = (data.quotes || []).find((q) => q.tencentCode === r.tencentCode)
+  if (!hit) {
+    showFailToast('该标的暂无行情数据')
+    return
   }
+  poolCodes.value.push(r.tencentCode)
+  savePool()
+  showSuccessToast(`已添加 ${r.name}`)
+  load()
+
+  // 记录最近搜索（最多10条）
+  recent.value = [r, ...recent.value.filter((x) => x.tencentCode !== r.tencentCode)].slice(0, 10)
+  localStorage.setItem('recent_search', JSON.stringify(recent.value))
+}
+
+function clearRecent() {
+  recent.value = []
+  localStorage.setItem('recent_search', '[]')
 }
 
 function delCode(code) {
@@ -140,9 +184,32 @@ async function load() {
     const data = await get(`/api/quotes?codes=${allCodes.value.join(',')}`)
     quotes.value = data.quotes || []
     updateTime.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+
+    // 走势线异步加载：不阻塞行情渲染
+    const codes = stocks.value.map((q) => q.tencentCode)
+    if (codes.length) {
+      get(`/api/sparkline?codes=${codes.join(',')}`).then((sp) => { sparks.value = sp })
+    }
   } finally {
     loading.value = false
   }
+}
+
+const sparks = ref({})
+
+// 收盘价序列 → SVG 折线坐标
+function sparkPoints(closes) {
+  if (!closes || closes.length < 2) return ''
+  const w = 80, h = 26, pad = 2
+  const min = Math.min(...closes), max = Math.max(...closes)
+  const span = max - min || 1
+  return closes
+    .map((c, i) => {
+      const x = pad + (i / (closes.length - 1)) * (w - pad * 2)
+      const y = h - pad - ((c - min) / span) * (h - pad * 2)
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
 }
 
 onMounted(() => {
@@ -198,6 +265,21 @@ onUnmounted(() => clearInterval(timer))
 .stock-line2 { font-size: 11px; color: #969799; margin-top: 4px; }
 .stock-right { text-align: right; }
 .stock-price { font-size: 17px; font-weight: 700; }
+
+/* 右侧抽屉 */
+.drawer { padding: 14px 10px; height: 100%; box-sizing: border-box; background: #fff; }
+.drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 8px; }
+.drawer-title { font-size: 16px; font-weight: 700; }
+.drawer-close { font-size: 18px; color: #969799; }
+.recent-head { font-size: 12px; color: #969799; padding: 8px 4px; }
+.recent-clear { float: right; color: #1989fa; }
+.search-hint { color: #969799; font-size: 12px; padding: 20px 4px; text-align: center; }
+.search-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 11px 4px; border-bottom: 1px solid #f5f6f7;
+}
+.add-btn { margin-left: auto; color: #1989fa; font-size: 18px; padding: 4px; }
+.add-done { margin-left: auto; font-size: 18px; padding: 4px; }
 
 .pct-pill { font-size: 11px; font-weight: 600; border-radius: 20px; padding: 2px 8px; display: inline-block; margin-top: 3px; }
 .pill-up { color: #ee0a24; background: #ffe9e9; }
