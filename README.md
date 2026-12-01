@@ -110,6 +110,36 @@ mvn spring-boot:run        # 需要 JDK 17+
 | 入口 | 地址 |
 |---|---|
 | 手动选股 | `GET http://localhost:8806/api/screener/run` |
+| 实时行情 API | `GET http://localhost:8806/api/quotes` |
+| 选股+评分 API | `GET http://localhost:8806/api/analysis` |
+| **Web 展示端** | `http://localhost:5173`（前端 dev server） |
+
+## 🖥️ Web 前端（Vue3 + Vant4，独立构建）
+
+`frontend/` 是独立的 npm 工程，与后端 Maven 构建**完全分离**：
+
+```bash
+cd frontend
+npm install      # 首次安装依赖
+npm run dev      # 开发模式：http://localhost:5173 （/api 自动代理到后端 8806）
+npm run build    # 独立构建：产物在 frontend/dist，可部署到 nginx 任意静态托管
+```
+
+三个页面：**行情**（指数+观察池实时报价，红涨绿跌）、**选股**（一键触发三阶段筛选，评分/信号/板块一目了然）、**关于**。
+
+```
+frontend/
+├── vite.config.js            # /api 代理 → localhost:8806
+└── src/
+    ├── App.vue               # Tabbar 三页切换
+    ├── api.js                # 后端 API 封装
+    └── views/
+        ├── QuotesView.vue    # 行情页
+        ├── ScreenerView.vue  # 选股页（评分/信号/板块）
+        └── AboutView.vue     # 关于页
+```
+
+后端对应接口：`/api/quotes`（实时行情）、`/api/analysis`（选股+评分，已开 CORS）。
 | 盘中快报 | 自动（交易时段每 5 分钟） |
 | 智能选股 | 自动（交易日 15:20） |
 
@@ -199,7 +229,11 @@ com.stock.watcher
 ├── scheduler/
 │   ├── MarketWatchScheduler         # 盘中快报 + 收盘复盘
 │   └── DailyScreenerScheduler       # 智能选股主流程
-└── controller/ScreenerController    # GET /api/screener/run
+├── controller/
+│   ├── ScreenerController    # GET /api/screener/run
+│   └── MarketController      # GET /api/quotes + /api/analysis（前端数据源）
+├── config/WebCorsConfig      # CORS（前端跨域）
+└── ../frontend               # Vue3+Vant4 展示端（独立 npm 构建）
 ```
 
 ## ❓ 常见问题
