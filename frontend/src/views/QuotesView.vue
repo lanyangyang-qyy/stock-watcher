@@ -91,11 +91,10 @@ async function load() {
     const data = await fetchQuotes()
     quotes.value = data.quotes || []
 
-    // 拉观察池个股的迷你走势
+    // 走势线异步加载：不阻塞行情渲染
     const codes = stocks.value.map((q) => tencentOf(q.code))
     if (codes.length) {
-      const sp = await get(`/api/sparkline?codes=${codes.join(',')}`)
-      sparks.value = sp
+      get(`/api/sparkline?codes=${codes.join(',')}`).then((sp) => { sparks.value = sp })
     }
   } finally {
     loading.value = false

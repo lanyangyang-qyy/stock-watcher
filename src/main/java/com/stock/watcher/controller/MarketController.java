@@ -55,15 +55,16 @@ public class MarketController {
         return result;
     }
 
-    /** 迷你走势图数据：收盘价序列。GET /api/sparkline?codes=sz000859,sz003038 */
+    /** 迷你走势图数据：收盘价序列（并行拉取）。GET /api/sparkline?codes=sz000859,sz003038 */
     @GetMapping("/sparkline")
     public Map<String, Object> sparkline(@org.springframework.web.bind.annotation.RequestParam String codes) {
         Map<String, Object> result = new LinkedHashMap<>();
-        for (String code : codes.split(",")) {
-            if (!code.isBlank()) {
-                result.put(code.trim(), signalService.fetchCloses(code.trim(), 30));
-            }
-        }
+        List<String> list = java.util.Arrays.stream(codes.split(","))
+                .map(String::trim).filter(c -> !c.isBlank()).toList();
+        // 并行拉取，避免多只股票串行等待
+        Map<String, Object> fetched = new java.util.concurrent.ConcurrentHashMap<>();
+        list.parallelStream().forEach(c -> fetched.put(c, signalService.fetchCloses(c, 30)));
+        result.putAll(fetched);
         return result;
     }
 
