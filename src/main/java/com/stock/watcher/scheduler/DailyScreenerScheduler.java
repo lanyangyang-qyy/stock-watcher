@@ -66,12 +66,14 @@ public class DailyScreenerScheduler {
             shPrice = quotes.get(0).getPrice();
         }
 
-        // 2. 选股（含板块共振）→ 二阶段信号确认（KDJ/均线）→ 评分（确认通过+5分加成）
+        // 2. 选股（东财源失败自动降级新浪源）→ 二阶段信号确认（KDJ/均线）→ 评分（确认通过+5分加成）
         Map<String, Object> detail = screenerService.screenDetail();
         @SuppressWarnings("unchecked")
         List<ScreenerStock> stocks = (List<ScreenerStock>) detail.get("stocks");
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> sectors = (List<Map<String, Object>>) detail.get("sectors");
+        boolean degraded = Boolean.TRUE.equals(detail.get("degraded"));
+        String degradedNote = String.valueOf(detail.getOrDefault("degradedNote", ""));
         Map<String, ScreenerStock> stockMap = new LinkedHashMap<>();
         List<StockScore> scores = new ArrayList<>();
         for (ScreenerStock s : stocks) {
@@ -124,18 +126,24 @@ public class DailyScreenerScheduler {
         }
 
         // 5. 推送报告
-        notifyService.send(buildReport(scores, stockMap, sectors, shPrice, learnReport), false);
+        notifyService.send(buildReport(scores, stockMap, sectors, shPrice, learnReport, degraded, degradedNote), false);
     }
 
     private String buildReport(List<StockScore> scores,
                                Map<String, ScreenerStock> stockMap,
                                List<Map<String, Object>> sectors,
                                double shPrice,
-                               Map<String, Object> learnReport) {
+                               Map<String, Object> learnReport,
+                               boolean degraded,
+                               String degradedNote) {
         StringBuilder sb = new StringBuilder();
         sb.append("【🧠 智能选股·盯盘】").append(TS.format(new Date())).append("\n");
         sb.append("范围：").append(screenerService.marketLabel())
-          .append(" | 大盘环境：沪指").append(String.format("%.2f", shPrice)).append("\n\n");
+          .append(" | 大盘环境：沪指").append(String.format("%.2f", shPrice)).append("\n");
+        if (degraded) {
+            sb.append("⚠️ 数据源降级：").append(degradedNote).append("\n");
+        }
+        sb.append("\n");
 
         // 板块参考（主力净流入TOP10）
         if (sectors != null && !sectors.isEmpty()) {

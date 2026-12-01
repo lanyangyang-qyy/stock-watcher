@@ -1,5 +1,7 @@
 <template>
   <div class="page">
+    <van-notice-bar v-if="degraded" wrapable :scrollable="false" color="#ed6a0c" background="#fffbe8"
+      left-icon="warning-o" :text="degradedNote" />
     <van-cell-group inset>
       <van-cell title="选股市场" :value="marketLabel" />
       <van-cell title="大盘环境" :value="`沪指 ${shIndex}`" />
@@ -49,6 +51,8 @@ const count = ref(0)
 const confirmedCount = ref(0)
 const shIndex = ref('--')
 const marketLabel = ref('深证主板')
+const degraded = ref(false)
+const degradedNote = ref('')
 
 const cls = (pct) => (pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat')
 const fmtPct = (pct) => `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`
@@ -62,6 +66,8 @@ async function run() {
     confirmedCount.value = data.confirmedCount || 0
     shIndex.value = data.market?.shIndex?.toFixed(2) || '--'
     marketLabel.value = data.market?.label || '深证主板'
+    degraded.value = !!data.degraded
+    degradedNote.value = data.degradedNote || ''
   } finally {
     loading.value = false
   }

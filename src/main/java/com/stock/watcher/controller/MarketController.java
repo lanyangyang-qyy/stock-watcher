@@ -77,8 +77,11 @@ public class MarketController {
             shPrice = sh.get(0).getPrice();
         }
 
-        // 三阶段流水线
-        List<ScreenerStock> stocks = screenerService.screen();
+        // 三阶段流水线（东财源失败自动降级新浪源）
+        Map<String, Object> detail = screenerService.screenDetail();
+        @SuppressWarnings("unchecked")
+        List<ScreenerStock> stocks = (List<ScreenerStock>) detail.get("stocks");
+        boolean degraded = Boolean.TRUE.equals(detail.get("degraded"));
         List<Map<String, Object>> rows = new ArrayList<>();
         int confirmed = 0;
         for (ScreenerStock s : stocks) {
@@ -114,6 +117,8 @@ public class MarketController {
         result.put("market", Map.of("shIndex", shPrice, "label", screenerService.marketLabel()));
         result.put("count", rows.size());
         result.put("confirmedCount", confirmed);
+        result.put("degraded", degraded);
+        result.put("degradedNote", detail.get("degradedNote"));
         result.put("stocks", rows);
         return result;
     }

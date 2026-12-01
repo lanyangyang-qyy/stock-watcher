@@ -6,3 +6,4 @@ tmp/
 *.log
 .flattened-pom.xml
 application-local.yml
+nul

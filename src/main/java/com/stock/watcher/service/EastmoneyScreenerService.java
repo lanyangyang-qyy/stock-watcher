@@ -43,6 +43,7 @@ public class EastmoneyScreenerService {
     private final WatchProperties props;
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final SinaScreenerService sinaScreenerService;
 
     /** 东财接口拒绝无 UA 请求，必须携带浏览器 UA */
     private String getJson(String url) {
@@ -53,8 +54,9 @@ public class EastmoneyScreenerService {
         return restTemplate.exchange(url, org.springframework.http.HttpMethod.GET, entity, String.class).getBody();
     }
 
-    public EastmoneyScreenerService(WatchProperties props) {
+    public EastmoneyScreenerService(WatchProperties props, SinaScreenerService sinaScreenerService) {
         this.props = props;
+        this.sinaScreenerService = sinaScreenerService;
     }
 
     /**
@@ -66,48 +68,66 @@ public class EastmoneyScreenerService {
     }
 
     /**
-     * 选股并附带板块参考数据：返回 {"stocks": [...], "sectors": [...]}
-     * sectors 为按当日主力净流入降序的板块列表，元素：
-     *   name=板块名, pct=板块涨跌幅, mainFlow=板块主力净流入
+     * 选股主流程：东财完整源（量价+板块共振）优先；请求失败/被限流时自动降级到新浪源
+     * 返回 {"stocks": [...], "sectors": [...], "degraded": true/false, "degradedNote": ...}
      */
     public Map<String, Object> screenDetail() {
-        // ---- 板块数据 ----
-        List<Map<String, Object>> sectors = fetchSectors();
-        Map<String, Map<String, Object>> sectorMap = new HashMap<>();
-        for (Map<String, Object> sec : sectors) {
-            sectorMap.put((String) sec.get("name"), sec);
-        }
-
-        // ---- 股票全量翻页 + 过滤 ----
-        String fs = fsParam();
-        List<ScreenerStock> passed = new ArrayList<>();
-        int page = 1;
-        while (page <= props.getScreenerMaxPages()) {
-            JsonNode diff = fetchStockPage(page, fs);
-            if (diff == null || diff.isEmpty()) {
-                break;
-            }
-            for (JsonNode n : diff) {
-                ScreenerStock s = parseStock(n);
-                if (s == null) {
-                    continue;
-                }
-                joinSector(s, sectorMap);
-                if (matches(s)) {
-                    passed.add(s);
-                }
-            }
-            if (diff.size() < 100) {
-                break; // 最后一页
-            }
-            page++;
-        }
-        passed.sort((a, b) -> Double.compare(b.getMainNetFlow(), a.getMainNetFlow()));
-        log.info("选股完成：命中 {} 只（板块共振过滤后）", passed.size());
-
         Map<String, Object> result = new HashMap<>();
-        result.put("stocks", passed);
-        result.put("sectors", sectors);
+        boolean eastOk = false;
+        List<ScreenerStock> passed = new ArrayList<>();
+        List<Map<String, Object>> sectors = new ArrayList<>();
+        try {
+            sectors = fetchSectors();
+            Map<String, Map<String, Object>> sectorMap = new HashMap<>();
+            for (Map<String, Object> sec : sectors) {
+                sectorMap.put((String) sec.get("name"), sec);
+            }
+
+            // ---- 股票全量翻页 + 过滤 ----
+            String fs = fsParam();
+            int page = 1;
+            while (page <= props.getScreenerMaxPages()) {
+                JsonNode diff = fetchStockPage(page, fs);
+                if (diff == null || diff.isEmpty()) {
+                    break;
+                }
+                eastOk = true; // 至少一页拉取成功
+                for (JsonNode n : diff) {
+                    ScreenerStock s = parseStock(n);
+                    if (s == null) {
+                        continue;
+                    }
+                    joinSector(s, sectorMap);
+                    if (matches(s)) {
+                        passed.add(s);
+                    }
+                }
+                if (diff.size() < 100) {
+                    break; // 最后一页
+                }
+                page++;
+            }
+            passed.sort((a, b) -> Double.compare(b.getMainNetFlow(), a.getMainNetFlow()));
+        } catch (Exception e) {
+            log.warn("东财源异常，准备降级: {}", e.getMessage());
+        }
+
+        if (eastOk && !passed.isEmpty()) {
+            result.put("stocks", passed);
+            result.put("sectors", sectors);
+            result.put("degraded", false);
+            log.info("选股完成（东财源）：命中 {} 只", passed.size());
+            return result;
+        }
+
+        // 降级：新浪源（无资金流/板块/量比维度）
+        log.warn("东财源不可用或为空，降级到新浪数据源");
+        List<ScreenerStock> sinaStocks = sinaScreenerService.screen();
+        sinaStocks.sort((a, b) -> Double.compare(b.getAmount(), a.getAmount()));
+        result.put("stocks", sinaStocks);
+        result.put("sectors", new ArrayList<>());
+        result.put("degraded", true);
+        result.put("degradedNote", "东财接口限流，已切换新浪降级源：资金流/板块/量比维度缺失，降低触发频率后自动恢复完整模式");
         return result;
     }
 
