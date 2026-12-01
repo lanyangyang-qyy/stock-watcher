@@ -44,10 +44,13 @@ public class MarketController {
         this.scoreEngine = scoreEngine;
     }
 
-    /** 实时行情：监控清单全量报价 */
+    /** 实时行情：可选 codes 参数（逗号分隔）覆盖默认监控清单，供前端动态增删 */
     @GetMapping("/quotes")
-    public Map<String, Object> quotes() {
-        List<Quote> quotes = marketService.fetchQuotes(props.getCodes());
+    public Map<String, Object> quotes(@org.springframework.web.bind.annotation.RequestParam(required = false) String codes) {
+        List<String> list = (codes == null || codes.isBlank())
+                ? props.getCodes()
+                : java.util.Arrays.stream(codes.split(",")).map(String::trim).filter(c -> !c.isBlank()).toList();
+        List<Quote> quotes = marketService.fetchQuotes(list);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("time", System.currentTimeMillis());
         result.put("count", quotes.size());

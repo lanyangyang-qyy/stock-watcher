@@ -6,6 +6,7 @@ package com.stock.watcher.model;
 public class Quote {
 
     private String code;
+    private String tencentCode; // 腾讯格式代码（sh/sz前缀），供K线/走势接口使用
     private String name;
     private double price;       // 最新价
     private double prevClose;   // 昨收
@@ -17,6 +18,8 @@ public class Quote {
 
     public String getCode() { return code; }
     public void setCode(String code) { this.code = code; }
+    public String getTencentCode() { return tencentCode; }
+    public void setTencentCode(String tencentCode) { this.tencentCode = tencentCode; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public double getPrice() { return price; }

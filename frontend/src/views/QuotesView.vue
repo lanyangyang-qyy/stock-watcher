@@ -1,101 +1,145 @@
 <template>
   <div class="page">
-    <!-- 指数横滑色卡（红涨绿跌底色） -->
-    <div class="index-strip">
-      <div v-for="q in indices" :key="q.code" class="index-card" :class="cardCls(q.changePct)">
-        <div class="index-name">{{ q.name }}</div>
-        <div class="index-price">{{ q.price.toFixed(2) }}</div>
-        <div class="index-pct">{{ q.changePct > 0 ? '+' : '' }}{{ q.changePct.toFixed(2) }}  {{ fmtPct(q.changePct) }}</div>
+    <van-notice-bar left-icon="volume-o" color="#1989fa" background="#e8f3ff" :text="notice" />
+
+    <!-- 指数平铺（flex 布局） -->
+    <div class="index-flex">
+      <div v-for="q in indices" :key="q.code" class="index-tile" :class="tileCls(q.changePct)">
+        <div class="tile-name">{{ q.name }}</div>
+        <div class="tile-price">{{ q.price.toFixed(2) }}</div>
+        <div class="tile-pct">{{ fmtPct(q.changePct) }}</div>
       </div>
     </div>
 
-    <!-- 个股列表（表格式） -->
-    <div class="stock-table">
-      <div class="table-head">
-        <span>名称 / 走势</span>
-        <span>现价</span>
-        <span>当日涨跌</span>
+    <!-- 观察池 -->
+    <div class="section-head">
+      <span class="section-title">⭐ 我的观察池 <span class="section-sub">{{ stocks.length }} 只</span></span>
+      <van-button size="mini" type="primary" icon="plus" round @click="openAdd">添加</van-button>
+    </div>
+
+    <van-empty v-if="!stocks.length && !loading" description="观察池为空，点右上角「添加」" />
+    <div v-for="q in stocks" :key="q.code" class="stock-card">
+      <div class="stock-left">
+        <div class="stock-line1">
+          <span class="stock-name">{{ q.name }}</span>
+          <span class="stock-code">{{ q.tencentCode }}</span>
+        </div>
+        <div class="stock-line2">成交额 {{ (q.amount / 10000).toFixed(1) }}亿 · 高 {{ q.high.toFixed(2) }} · 低 {{ q.low.toFixed(2) }}</div>
       </div>
-
-      <van-loading v-if="loading && !stocks.length" style="padding: 20px" />
-      <van-empty v-else-if="!stocks.length" description="暂无观察池数据，请确认后端已启动" />
-
-      <div v-for="q in stocks" :key="q.code" class="stock-row">
-        <div class="cell-info">
-          <div class="s-name">{{ q.name }}</div>
-          <div class="s-code">{{ q.code }}</div>
-          <div class="s-amount">{{ (q.amount / 10000).toFixed(1) }}亿</div>
-        </div>
-        <div class="cell-spark">
-          <svg v-if="sparks[q.tencentCode]" width="90" height="30" viewBox="0 0 90 30">
-            <polyline :points="sparkPoints(sparks[q.tencentCode])" fill="none"
-              :stroke="q.changePct >= 0 ? '#ee0a24' : '#07c160'" stroke-width="1.5" />
-          </svg>
-          <div v-else class="s-amount">--</div>
-        </div>
-        <div class="cell-price">
-          <div class="s-price" :class="cls(q.changePct)">{{ q.price.toFixed(2) }}</div>
-        </div>
-        <div class="cell-pill">
-          <span class="badge" :class="badgeCls(q.changePct)">{{ fmtPct(q.changePct) }}</span>
-        </div>
+      <div class="stock-right">
+        <div class="stock-price" :class="cls(q.changePct)">{{ q.price.toFixed(2) }}</div>
+        <div class="pct-pill" :class="pill(q.changePct)">{{ fmtPct(q.changePct) }}</div>
       </div>
+      <van-icon name="cross" class="del-icon" @click="delCode(q.tencentCode)" />
+    </div>
 
-      <div style="margin-top: 12px">
-        <van-button size="small" block plain type="primary" icon="replay" :loading="loading" @click="load">
-          刷新
+    <div style="margin-top: 14px">
+      <van-button size="small" block plain type="primary" icon="replay" :loading="loading" @click="load">
+        手动刷新 · {{ updateTime }}
+      </van-button>
+    </div>
+
+    <!-- 添加弹窗 -->
+    <van-popup :show="showAdd" round position="bottom" :style="{ paddingBottom: '24px' }" @close="showAdd = false">
+      <div style="padding: 16px">
+        <div style="font-weight: 700; margin-bottom: 10px">添加观察标的</div>
+        <van-field v-model="input" placeholder="输入代码：sz000859 / sh600519 / 000859 均可" clearable />
+        <div style="color: #969799; font-size: 11px; margin: 6px 2px">
+          规则：6 开头自动识别沪市(sh)，其余深市(sz)；指数代码亦可添加
+        </div>
+        <van-button type="primary" block round style="margin-top: 10px" :loading="adding" @click="addCode">
+          确认添加
         </van-button>
       </div>
-    </div>
+    </van-popup>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { fetchQuotes, get } from '../api'
+import { get } from '../api'
+import { showFailToast, showSuccessToast } from 'vant'
+
+const INDEX_CODES = ['sh000001', 'sz399001', 'sz399006', 'sh000688']
+const DEFAULT_POOL = ['sz000859', 'sz003038', 'sz002180', 'sz002840']
+const LS_KEY = 'watch_pool_codes'
 
 const loading = ref(false)
+const adding = ref(false)
 const quotes = ref([])
-const sparks = ref({})
+const showAdd = ref(false)
+const input = ref('')
+const updateTime = ref('--')
+const notice = ref('数据可能延迟，仅供参考，不构成投资建议')
 let timer = null
 
-const INDEX_SET = ['000001', '399001', '399006', '000688'] // 后端返回6位无前缀代码
-const indices = computed(() => quotes.value.filter((q) => INDEX_SET.includes(q.code)))
-const stocks = computed(() => quotes.value.filter((q) => !INDEX_SET.includes(q.code)))
+// 观察池代码（localStorage 持久化）
+const poolCodes = ref(JSON.parse(localStorage.getItem(LS_KEY) || 'null') || [...DEFAULT_POOL])
+const savePool = () => localStorage.setItem(LS_KEY, JSON.stringify(poolCodes.value))
+
+const allCodes = computed(() => [...INDEX_CODES, ...poolCodes.value])
+const indices = computed(() => quotes.value.filter((q) => INDEX_CODES.includes(q.tencentCode)))
+const stocks = computed(() => quotes.value.filter((q) => poolCodes.value.includes(q.tencentCode)))
 
 const cls = (pct) => (pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat')
 const fmtPct = (pct) => `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`
-const cardCls = (pct) => (pct > 0 ? 'card-up' : pct < 0 ? 'card-down' : 'card-flat')
-const badgeCls = (pct) => (pct > 0 ? 'badge-up' : pct < 0 ? 'badge-down' : 'badge-flat')
+const pill = (pct) => (pct > 0 ? 'pill-up' : pct < 0 ? 'pill-down' : 'pill-flat')
+const tileCls = (pct) => (pct > 0 ? 'tile-up' : pct < 0 ? 'tile-down' : 'tile-flat')
 
-const tencentOf = (code) => (code.startsWith('6') ? 'sh' + code : 'sz' + code)
+// 输入规范化：去掉前缀后须为6位数字；6开头→sh，其余→sz
+function normalize(raw) {
+  let c = raw.trim().toLowerCase().replace(/^sh|^sz/, '')
+  if (!/^\d{6}$/.test(c)) return null
+  return (c.startsWith('6') ? 'sh' : 'sz') + c
+}
 
-// 走势线：把收盘价序列映射为 SVG 折线坐标
-function sparkPoints(closes) {
-  if (!closes || closes.length < 2) return ''
-  const w = 90, h = 28, pad = 2
-  const min = Math.min(...closes), max = Math.max(...closes)
-  const span = max - min || 1
-  return closes
-    .map((c, i) => {
-      const x = pad + (i / (closes.length - 1)) * (w - pad * 2)
-      const y = h - pad - ((c - min) / span) * (h - pad * 2)
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
+function openAdd() {
+  input.value = ''
+  showAdd.value = true
+}
+
+async function addCode() {
+  const code = normalize(input.value)
+  if (!code) {
+    showFailToast('格式不对：请输入6位数字代码')
+    return
+  }
+  if (INDEX_CODES.includes(code) || poolCodes.value.includes(code)) {
+    showFailToast('该标的已在监控清单中')
+    return
+  }
+  adding.value = true
+  try {
+    // 校验代码有效性：能取到行情才允许加入
+    const data = await get(`/api/quotes?codes=${code}`)
+    const hit = (data.quotes || []).find((q) => q.tencentCode === code)
+    if (!hit) {
+      showFailToast('代码无效或无行情数据')
+      return
+    }
+    poolCodes.value.push(code)
+    savePool()
+    showAdd.value = false
+    showSuccessToast(`已添加 ${hit.name}`)
+    await load()
+  } finally {
+    adding.value = false
+  }
+}
+
+function delCode(code) {
+  poolCodes.value = poolCodes.value.filter((c) => c !== code)
+  savePool()
+  showSuccessToast('已移除')
+  load()
 }
 
 async function load() {
   loading.value = true
   try {
-    const data = await fetchQuotes()
+    const data = await get(`/api/quotes?codes=${allCodes.value.join(',')}`)
     quotes.value = data.quotes || []
-
-    // 走势线异步加载：不阻塞行情渲染
-    const codes = stocks.value.map((q) => tencentOf(q.code))
-    if (codes.length) {
-      get(`/api/sparkline?codes=${codes.join(',')}`).then((sp) => { sparks.value = sp })
-    }
+    updateTime.value = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   } finally {
     loading.value = false
   }
@@ -109,49 +153,54 @@ onUnmounted(() => clearInterval(timer))
 </script>
 
 <style scoped>
-/* 指数横滑色卡 */
-.index-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; scrollbar-width: none; }
-.index-strip::-webkit-scrollbar { display: none; }
-.index-card { min-width: 104px; border-radius: 10px; padding: 8px 10px; flex-shrink: 0; }
-.card-up { background: #fde8e8; }
-.card-down { background: #e6f7ee; }
-.card-flat { background: #f2f3f5; }
-.index-name { font-size: 12px; font-weight: 600; }
-.card-up .index-name { color: #c0392b; }
-.card-down .index-name { color: #0a8f56; }
-.index-price { font-size: 16px; font-weight: 700; margin: 2px 0; }
-.card-up .index-price { color: #ee0a24; }
-.card-down .index-price { color: #07c160; }
-.card-flat .index-price { color: #323233; }
-.index-pct { font-size: 11px; opacity: 0.85; }
-
-/* 个股表格 */
-.stock-table { background: #fff; border-radius: 12px; padding: 0 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05); }
-.table-head {
-  display: grid; grid-template-columns: 1.2fr 1fr 0.8fr 0.9fr;
-  padding: 10px 0 8px; font-size: 11px; color: #969799;
-  border-bottom: 1px solid #f0f0f0;
+/* 指数平铺：flex 布局 */
+.index-flex { display: flex; gap: 8px; }
+.index-tile {
+  flex: 1;
+  border-radius: 12px;
+  padding: 10px 6px;
+  text-align: center;
+  color: #fff;
 }
-.table-head span:nth-child(2), .table-head span:nth-child(3) { text-align: center; }
-.table-head span:last-child { text-align: right; }
+.tile-up { background: linear-gradient(160deg, #e05555, #c0392b); }
+.tile-down { background: linear-gradient(160deg, #3bb273, #0a8f56); }
+.tile-flat { background: linear-gradient(160deg, #909399, #6b6e75); }
+.tile-name { font-size: 12px; opacity: 0.92; }
+.tile-price { font-size: 16px; font-weight: 700; margin: 3px 0; }
+.tile-pct { font-size: 11px; font-weight: 600; opacity: 0.95; }
 
-.stock-row {
-  display: grid; grid-template-columns: 1.2fr 1fr 0.8fr 0.9fr;
-  align-items: center; padding: 10px 0;
-  border-bottom: 1px solid #f5f6f7;
+.section-head { display: flex; justify-content: space-between; align-items: center; margin: 16px 2px 10px; }
+.section-title { font-size: 15px; font-weight: 700; }
+.section-sub { font-size: 11px; color: #969799; font-weight: 400; }
+
+.stock-card {
+  position: relative;
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px 34px 12px 14px;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
 }
-.stock-row:last-of-type { border-bottom: none; }
-.cell-spark { text-align: center; }
-.cell-price { text-align: center; }
-.cell-pill { text-align: right; }
+.del-icon {
+  position: absolute;
+  right: 10px;
+  top: 8px;
+  color: #c8c9cc;
+  font-size: 14px;
+}
+.del-icon:active { color: #ee0a24; }
+.stock-line1 { display: flex; align-items: center; }
+.stock-name { font-size: 15px; font-weight: 700; }
+.stock-code { font-size: 11px; color: #969799; margin-left: 6px; }
+.stock-line2 { font-size: 11px; color: #969799; margin-top: 4px; }
+.stock-right { text-align: right; }
+.stock-price { font-size: 17px; font-weight: 700; }
 
-.s-name { font-size: 14px; font-weight: 600; }
-.s-code { font-size: 10px; color: #969799; }
-.s-amount { font-size: 10px; color: #969799; }
-.s-price { font-size: 15px; font-weight: 700; }
-
-.badge { font-size: 12px; font-weight: 600; border-radius: 4px; padding: 3px 8px; }
-.badge-up { color: #fff; background: #ee0a24; }
-.badge-down { color: #fff; background: #07c160; }
-.badge-flat { color: #969799; background: #f2f3f5; }
+.pct-pill { font-size: 11px; font-weight: 600; border-radius: 20px; padding: 2px 8px; display: inline-block; margin-top: 3px; }
+.pill-up { color: #ee0a24; background: #ffe9e9; }
+.pill-down { color: #07c160; background: #e8f9ef; }
+.pill-flat { color: #969799; background: #f2f3f5; }
 </style>

@@ -42,7 +42,9 @@ public class TencentMarketService {
                 if (content.isEmpty()) {
                     continue;
                 }
-                Quote q = parse(content);
+                String varName = line.substring(0, eq).trim(); // 形如 v_sh000001
+                String tencentCode = varName.startsWith("v_") ? varName.substring(2) : varName;
+                Quote q = parse(content, tencentCode);
                 if (q != null) {
                     result.add(q);
                 }
@@ -53,7 +55,7 @@ public class TencentMarketService {
         return result;
     }
 
-    private Quote parse(String raw) {
+    private Quote parse(String raw, String tencentCode) {
         String[] f = raw.split("~");
         if (f.length < 38) {
             return null;
@@ -62,6 +64,7 @@ public class TencentMarketService {
             Quote q = new Quote();
             q.setName(f[1]);
             q.setCode(f[2]);
+            q.setTencentCode(tencentCode); // 带前缀的完整代码
             q.setPrice(Double.parseDouble(f[3]));
             q.setPrevClose(Double.parseDouble(f[4]));
             q.setChangePct(Double.parseDouble(f[32]));
