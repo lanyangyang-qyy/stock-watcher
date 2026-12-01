@@ -12,7 +12,6 @@
 [![CI](https://github.com/lanyangyang-qyy/stock-watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/lanyangyang-qyy/stock-watcher/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> 💡 上面的 CI 徽章在推送到 GitHub 后自动变为真实构建状态（已内置 GitHub Actions 工作流 `.github/workflows/ci.yml`，记得CI 已绑定仓库 lanyangyang-qyy/stock-watcher）。
 
 </div>
 
