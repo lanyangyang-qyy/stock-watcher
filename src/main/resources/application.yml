@@ -1,0 +1,68 @@
+server:
+  port: ${SERVER_PORT:8806}
+
+spring:
+  application:
+    name: stock-watcher
+  # 本地私密配置（webhook等敏感信息）：文件不存在时自动跳过，不影响开源克隆运行
+  config:
+    import: "optional:file:./application-local.yml"
+
+# ============================================================
+# 全部配置支持环境变量覆盖：${ENV_NAME:默认值}
+# 命名规则：WATCH_ 前缀 + 大写下划线，如 WATCH_INDEX_ALERT_PRICE
+# 本地私密信息（webhook等）推荐放 application-local.yml（已gitignore）
+# ============================================================
+watch:
+  # 监控标的（逗号分隔，腾讯代码格式；6开头自动识别为沪市）
+  codes: "${WATCH_CODES:sh000001,sz399001,sz399006,sh000688,sz000859,sz003038,sz002180,sz002840}"
+  # 沪指跌破该价位触发预警（设 0 关闭）
+  index-alert-price: ${WATCH_INDEX_ALERT_PRICE:3600}
+  # 任一指数涨跌幅超阈值预警（%）
+  pct-alert: ${WATCH_PCT_ALERT:3.0}
+  # 涨停家数超过该值提示情绪回暖
+  limit-up-alert: ${WATCH_LIMIT_UP_ALERT:80}
+  # 跌停家数超过该值触发恐慌预警
+  limit-down-alert: ${WATCH_LIMIT_DOWN_ALERT:30}
+
+  # ===== 推送配置（敏感信息勿提交，推荐用环境变量注入）=====
+  # 企业微信群机器人： WATCH_WEBHOOK 环境变量，留空则不推送
+  webhook: "${WATCH_WEBHOOK:}"
+  # 飞书群自定义机器人： WATCH_FEISHU_WEBHOOK 环境变量
+  # 获取方式：飞书群 → 设置 → 群机器人 → 添加「自定义机器人」→ 复制 Webhook 地址
+  feishu-webhook: "${WATCH_FEISHU_WEBHOOK:}"
+
+  # ===== 定时任务 cron =====
+  # 盘中快报：每5分钟一次（非交易时段由代码内 isTradingTime() 自动跳过）
+  cron-intraday: "${WATCH_CRON_INTRADAY:0 0/5 * * * MON-FRI}"
+  # 收盘复盘：默认 15:05
+  cron-close: "${WATCH_CRON_CLOSE:0 5 15 * * MON-FRI}"
+  # Java选股：默认 15:20（收盘后）
+  cron-screener: "${WATCH_CRON_SCREENER:0 20 15 * * MON-FRI}"
+
+  # ===== Java选股器条件（东财接口）=====
+  # 选股市场：sz=深证主板 / sh=上证主板 / all=全市场A股(主板+创业板+科创板)
+  screener-market: "${WATCH_SCREENER_MARKET:sz}"
+  # 最大翻页数（单页100条，按接口总数自动翻页）
+  screener-max-pages: ${WATCH_SCREENER_MAX_PAGES:20}
+  # 报告展示数量（0=全量展示）
+  screener-top-n: ${WATCH_SCREENER_TOP_N:0}
+  # 板块共振：板块涨跌幅须≥此值（%），或板块主力净流入>0 二者满足其一
+  screener-sector-pct-min: ${WATCH_SCREENER_SECTOR_PCT_MIN:0.0}
+  # 价格区间（元）
+  screener-min-price: ${WATCH_SCREENER_MIN_PRICE:3.0}
+  screener-max-price: ${WATCH_SCREENER_MAX_PRICE:30.0}
+  # 当日涨跌幅区间：排除暴涨(追高)与崩跌(接飞刀)
+  screener-pct-min: ${WATCH_SCREENER_PCT_MIN:-3.0}
+  screener-pct-max: ${WATCH_SCREENER_PCT_MAX:7.0}
+  # 当日主力净流入下限（元）
+  screener-min-main-flow: ${WATCH_SCREENER_MIN_MAIN_FLOW:1000000}
+  # 换手率区间（%）：太冷没弹性，太高疑似出货
+  screener-min-turnover: ${WATCH_SCREENER_MIN_TURNOVER:1.0}
+  screener-max-turnover: ${WATCH_SCREENER_MAX_TURNOVER:15.0}
+  # 量比下限
+  screener-min-volume-ratio: ${WATCH_SCREENER_MIN_VOLUME_RATIO:0.8}
+
+logging:
+  level:
+    com.stock.watcher: ${LOG_LEVEL:info}

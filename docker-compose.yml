@@ -1,0 +1,37 @@
+services:
+  stock-watcher:
+    build: .
+    image: stock-watcher:latest
+    container_name: stock-watcher
+    restart: unless-stopped          # 宿主机/容器异常后自动拉起
+    ports:
+      - "8806:8806"
+    environment:
+      TZ: Asia/Shanghai              # cron 时区保障
+      JAVA_OPTS: "-Xms256m -Xmx512m" # JVM 内存上限
+      # 推送 webhook 用环境变量注入，避免敏感信息进入代码仓库
+      WATCH_FEISHU_WEBHOOK: "${WATCH_FEISHU_WEBHOOK:-}"
+      WATCH_WEBHOOK: "${WATCH_WEBHOOK:-}"
+      # 其余全部配置同样支持环境变量覆盖（默认值见 application.yml），例如：
+      # WATCH_CODES: "sh000001,sz399001,sz399006,sh000688"
+      # WATCH_SCREENER_MARKET: "sz"          # sz / sh / all
+      # WATCH_INDEX_ALERT_PRICE: "3600"
+      # WATCH_CRON_INTRADAY: "0 0/5 * * * MON-FRI"
+    volumes:
+      - ./data:/app/data             # 自学习模型与评分样本持久化
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8806/actuator/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"              # 日志轮转，防止撑爆磁盘
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M

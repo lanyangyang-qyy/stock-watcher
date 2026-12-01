@@ -1,0 +1,8 @@
+target/
+data/
+tmp/
+.idea/
+*.iml
+*.log
+.flattened-pom.xml
+application-local.yml

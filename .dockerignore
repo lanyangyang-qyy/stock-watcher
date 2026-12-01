@@ -1,0 +1,8 @@
+.git
+.idea
+target
+data
+tmp
+*.iml
+*.log
+README.md
