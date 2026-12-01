@@ -30,7 +30,7 @@ public class TechnicalSignalService {
     private static final Logger log = LoggerFactory.getLogger(TechnicalSignalService.class);
 
     private static final String KLINE_URL =
-            "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,60,qfq";
+            "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,%d,qfq";
 
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper mapper = new ObjectMapper();
@@ -41,7 +41,7 @@ public class TechnicalSignalService {
     public void evaluate(ScreenerStock stock) {
         try {
             String body = restTemplate.getForObject(
-                    String.format(KLINE_URL, stock.getTencentCode()), String.class);
+                    String.format(KLINE_URL, stock.getTencentCode(), 60), String.class);
             JsonNode days = mapper.readTree(body)
                     .path("data").path(stock.getTencentCode())
                     .path("qfqday");
@@ -117,6 +117,27 @@ public class TechnicalSignalService {
             log.error("信号计算失败 {}: {}", stock.getTencentCode(), e.getMessage());
             stock.setSignalSummary("信号计算异常");
         }
+    }
+
+    /**
+     * 拉取收盘价序列（供前端迷你走势图），tencentCode 形如 sz000859
+     */
+    public List<Double> fetchCloses(String tencentCode, int days) {
+        List<Double> closes = new ArrayList<>();
+        try {
+            String body = restTemplate.getForObject(
+                    String.format(KLINE_URL, tencentCode, days), String.class);
+            JsonNode data = mapper.readTree(body).path("data").path(tencentCode);
+            JsonNode arr = data.path("qfqday").isArray() ? data.path("qfqday") : data.path("day");
+            if (arr.isArray()) {
+                for (JsonNode d : arr) {
+                    closes.add(d.get(2).asDouble());
+                }
+            }
+        } catch (Exception e) {
+            log.error("拉取收盘价失败 {}: {}", tencentCode, e.getMessage());
+        }
+        return closes;
     }
 
     private double ma(List<double[]> closes, int n, int period) {

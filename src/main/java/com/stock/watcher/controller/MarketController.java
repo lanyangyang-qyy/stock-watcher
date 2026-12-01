@@ -55,6 +55,18 @@ public class MarketController {
         return result;
     }
 
+    /** 迷你走势图数据：收盘价序列。GET /api/sparkline?codes=sz000859,sz003038 */
+    @GetMapping("/sparkline")
+    public Map<String, Object> sparkline(@org.springframework.web.bind.annotation.RequestParam String codes) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (String code : codes.split(",")) {
+            if (!code.isBlank()) {
+                result.put(code.trim(), signalService.fetchCloses(code.trim(), 30));
+            }
+        }
+        return result;
+    }
+
     /** 三阶段选股 + 评分（同步执行，约需数秒） */
     @GetMapping("/analysis")
     public Map<String, Object> analysis() {
