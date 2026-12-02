@@ -45,34 +45,34 @@
     </div>
 
     <!-- 添加：右侧抽屉 + 模糊搜索 -->
-    <van-popup :show="showAdd" position="right" :style="{ width: '82%', height: '100%' }" @close="showAdd = false">
+    <van-popup :show="showAdd" position="right" :style="{ width: '78%', maxWidth: '420px', height: '100%' }" @close="showAdd = false">
       <div class="drawer">
         <div class="drawer-head">
-          <span class="drawer-title">搜索股票 <van-tag type="primary">全市场</van-tag></span>
+          <span class="drawer-title">搜索股票</span>
           <van-icon name="cross" class="drawer-close" @click="showAdd = false" />
         </div>
-        <van-search v-model="input" placeholder="代码 / 名称 / 拼音简拼" @update:model-value="onSearch" />
+        <van-search v-model="input" placeholder="代码 / 名称 / 拼音" class="compact-search" @update:model-value="onSearch" />
 
         <div v-if="!input && recent.length" class="recent">
-          <div class="recent-head"><van-icon name="under-way-o" /> 最近搜索 <span class="recent-clear" @click="clearRecent">清空</span></div>
-          <div v-for="r in recent" :key="r.tencentCode" class="search-row">
+          <div class="recent-head">最近搜索 <span class="recent-clear" @click="clearRecent">清空</span></div>
+          <div v-for="r in recent" :key="r.tencentCode" class="search-row" :class="{ disabled: inPool(r.tencentCode) }" @click="addSearched(r)">
             <van-tag :type="r.tencentCode.startsWith('sh') ? 'danger' : 'primary'" plain size="small">{{ r.marketTag }}</van-tag>
             <span class="s-name">{{ r.name }}</span>
             <span class="s-code">{{ r.code }}</span>
+            <span v-if="inPool(r.tencentCode)" class="added-mark">已添加</span>
           </div>
         </div>
 
-        <div v-if="!input && !recent.length" class="search-hint">输入代码 / 名称 / 拼音简拼搜索（如 000859、茅台、gfxc）</div>
+        <div v-else-if="!input" class="search-hint">输入代码 / 名称 / 拼音简拼<br />（如 000859、茅台、gfxc）</div>
 
         <div v-if="input">
-          <van-loading v-if="searching" style="padding: 20px" />
+          <van-loading v-if="searching" style="padding: 16px" />
           <van-empty v-else-if="!results.length" description="没有匹配结果" image="search" />
-          <div v-for="r in results" :key="r.tencentCode" class="search-row">
+          <div v-for="r in results" :key="r.tencentCode" class="search-row" :class="{ disabled: inPool(r.tencentCode) }" @click="addSearched(r)">
             <van-tag :type="r.tencentCode.startsWith('sh') ? 'danger' : 'primary'" plain size="small">{{ r.marketTag }}</van-tag>
             <span class="s-name">{{ r.name }}</span>
             <span class="s-code">{{ r.code }}</span>
-            <van-icon v-if="inPool(r.tencentCode)" name="checked" color="#07c160" class="add-done" />
-            <van-icon v-else name="plus" class="add-btn" @click="addSearched(r)" />
+            <span v-if="inPool(r.tencentCode)" class="added-mark">已添加</span>
           </div>
         </div>
       </div>
@@ -146,7 +146,7 @@ function onSearch(val) {
   }, 300)
 }
 
-// 搜索结果一键加入观察池（直接用搜索返回的带前缀代码，无需二次校验）
+// 搜索结果一键加入观察池（整行点击，已添加的行忽略）
 async function addSearched(r) {
   if (poolCodes.value.includes(r.tencentCode)) return
   // 先校验行情有效性
@@ -267,19 +267,32 @@ onUnmounted(() => clearInterval(timer))
 .stock-price { font-size: 17px; font-weight: 700; }
 
 /* 右侧抽屉 */
-.drawer { padding: 14px 10px; height: 100%; box-sizing: border-box; background: #fff; }
-.drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 8px; }
-.drawer-title { font-size: 16px; font-weight: 700; }
-.drawer-close { font-size: 18px; color: #969799; }
-.recent-head { font-size: 12px; color: #969799; padding: 8px 4px; }
+.drawer { padding: 12px 10px; height: 100%; box-sizing: border-box; background: #fff; }
+.drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 6px; }
+.drawer-title { font-size: 15px; font-weight: 700; }
+.drawer-close { font-size: 16px; color: #969799; }
+
+/* 紧凑搜索框 */
+.compact-search { padding: 4px 8px; }
+.compact-search :deep(.van-search__content) { border-radius: 6px; }
+.compact-search :deep(.van-field__control) { font-size: 13px; height: 26px; }
+
+.recent-head { font-size: 11px; color: #969799; padding: 6px 4px; }
 .recent-clear { float: right; color: #1989fa; }
-.search-hint { color: #969799; font-size: 12px; padding: 20px 4px; text-align: center; }
+.search-hint { color: #969799; font-size: 12px; padding: 24px 4px; text-align: center; line-height: 1.8; }
+
 .search-row {
   display: flex; align-items: center; gap: 8px;
-  padding: 11px 4px; border-bottom: 1px solid #f5f6f7;
+  padding: 8px 6px; border-bottom: 1px solid #f5f6f7;
+  cursor: pointer; border-radius: 6px;
+  transition: background 0.15s;
 }
-.add-btn { margin-left: auto; color: #1989fa; font-size: 18px; padding: 4px; }
-.add-done { margin-left: auto; font-size: 18px; padding: 4px; }
+.search-row:hover { background: #f5f7fa; }
+.search-row:active { background: #eef3ff; }
+.search-row.disabled { opacity: 0.45; cursor: default; }
+.s-name { font-size: 13px; font-weight: 600; }
+.s-code { font-size: 11px; color: #969799; }
+.added-mark { margin-left: auto; font-size: 11px; color: #969799; }
 
 .pct-pill { font-size: 11px; font-weight: 600; border-radius: 20px; padding: 2px 8px; display: inline-block; margin-top: 3px; }
 .pill-up { color: #ee0a24; background: #ffe9e9; }
