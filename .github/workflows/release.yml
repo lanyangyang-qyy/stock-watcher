@@ -1,0 +1,38 @@
+name: Release
+
+# 推送 v* 标签时自动打包 Windows 安装包并挂到对应 Release
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 安装依赖（含 electron）
+        working-directory: frontend
+        run: npm install --no-audit --no-fund
+
+      - name: 构建前端
+        working-directory: frontend
+        run: npm run build
+
+      - name: 打包 Windows 安装包
+        working-directory: frontend
+        run: npx electron-builder --win --publish never
+
+      - name: 上传到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: frontend/dist_electron/*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
