@@ -40,6 +40,7 @@ public class DailyScreenerScheduler {
     private final ModelLearningService learningService;
     private final TencentMarketService marketService;
     private final NotifyService notifyService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public DailyScreenerScheduler(WatchProperties props,
                                   EastmoneyScreenerService screenerService,
@@ -47,7 +48,8 @@ public class DailyScreenerScheduler {
                                   ScoreEngineService scoreEngine,
                                   ModelLearningService learningService,
                                   TencentMarketService marketService,
-                                  NotifyService notifyService) {
+                                  NotifyService notifyService,
+                                  org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
         this.props = props;
         this.screenerService = screenerService;
         this.signalService = signalService;
@@ -55,6 +57,7 @@ public class DailyScreenerScheduler {
         this.learningService = learningService;
         this.marketService = marketService;
         this.notifyService = notifyService;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Scheduled(cron = "${watch.cron-screener:0 20 15 * * MON-FRI}")
@@ -116,13 +119,21 @@ public class DailyScreenerScheduler {
                 todayPct.put(q.getCode(), q.getChangePct());
             }
             boolean shUp = quotes.size() == 1 && quotes.get(0).getChangePct() > 0;
-            learnReport = learningService.learn(yesterdaySamples, todayPct, shUp);
+            learnReport = learningService.learn(yesterday, yesterdaySamples, todayPct, shUp);
         }
 
-        // 4. 记录今日样本（供明日学习）
+        // 4. 记录今日样本（供明日学习）+ 选股结果归档（MySQL）
         String today = TS.format(new Date());
         for (StockScore sc : scores) {
             learningService.record(today, sc.getCode(), sc.getName(), sc.getFactors(), sc.getTotal());
+            ScreenerStock s = stockMap.get(sc.getCode());
+            try {
+                jdbcTemplate.update("INSERT INTO quote_history (code, name, price, change_pct, score, snap_date) VALUES (?, ?, ?, ?, ?, ?)",
+                        sc.getCode(), sc.getName(), s != null ? s.getPrice() : 0,
+                        s != null ? s.getChangePct() : 0, sc.getTotal(), today);
+            } catch (Exception e) {
+                log.warn("选股结果归档失败 {}: {}", sc.getCode(), e.getMessage());
+            }
         }
 
         // 5. 推送报告

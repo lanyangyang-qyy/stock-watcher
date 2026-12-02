@@ -7,6 +7,18 @@ spring:
   # 本地私密配置（webhook等敏感信息）：文件不存在时自动跳过，不影响开源克隆运行
   config:
     import: "optional:file:./application-local.yml"
+  # ===== MySQL 数据源（观察池/历史记录持久化）=====
+  datasource:
+    url: "${DB_URL:jdbc:mysql://localhost:3306/stock_watcher?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}"
+    username: "${DB_USERNAME:root}"
+    password: "${DB_PASSWORD:123456}"
+    hikari:
+      # 数据库未启动时应用照常运行，接口返回错误而不是启动崩溃
+      initialization-fail-timeout: 0
+  sql:
+    init:
+      mode: always          # 启动时执行 schema.sql（IF NOT EXISTS 幂等）
+      continue-on-error: true
 
 # ============================================================
 # 全部配置支持环境变量覆盖：${ENV_NAME:默认值}

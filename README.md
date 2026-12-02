@@ -27,6 +27,7 @@
   - ③ 技术确认：腾讯 K 线计算 **KDJ(9,3,3)** 与 **MA5/10/20**，`KDJ多头 + 站上MA5` 方为 ✅
 - **多因子评分 + 在线自学习**：四因子加权评分，每日用昨日预测 vs 实际涨跌**自动修正因子权重**
 - **消息推送**：企业微信 / 飞书群机器人，全部报告自动送达
+- **MySQL 持久化**：观察池与行情历史存 MySQL（自动建库建表），换浏览器/设备不丢
 - **手动触发**：REST 接口随时运行选股
 
 ## 🏗️ 选股流水线
@@ -71,7 +72,7 @@
 | `volume` 量能面 | 0.15 | 量比 1.0~2.5 + 换手 2~10% 为健康区间 |
 | `market` 大盘面 | 0.20 | 沪指 ≥3600 基准 85 分；跌停 ≥30 只再扣 25 |
 
-**每日学习循环**：收盘写入样本 `data/history.csv` → 次日回看昨日预测的实际涨跌 → 按「命中样本与未命中样本的因子均分差」修正权重（学习率 0.05，钳制 0.10~0.60）→ 持久化 `data/model_state.json`。命中率与当前权重随每份报告推送，全程透明。
+**每日学习循环**：收盘把评分样本写入 MySQL `learn_sample` 表 → 次日回看昨日样本的实际涨跌（结果回写同表）→ 按「命中样本与未命中样本的因子均分差」修正权重（学习率 0.05，钳制 0.10~0.60）→ 权重持久化 `data/model_state.json`。命中率与当前权重随每份报告推送，全程透明。
 
 评级：**A ≥80 可小仓试探｜B ≥65 观察｜C ≥50 一般｜D <50 回避**
 
@@ -178,6 +179,8 @@ docker compose up -d   # compose 会自动透传这两个变量
 | `WATCH_LIMIT_UP_ALERT` / `WATCH_LIMIT_DOWN_ALERT` | 80 / 30 | 涨停回暖 / 跌停恐慌阈值 |
 | `WATCH_WEBHOOK` | 空 | 企业微信机器人 |
 | `WATCH_FEISHU_WEBHOOK` | 空 | 飞书机器人 |
+| `DB_URL` | `jdbc:mysql://localhost:3306/stock_watcher?...` | MySQL 连接（自动建库） |
+| `DB_USERNAME` / `DB_PASSWORD` | root / 123456 | MySQL 账号密码 |
 | `WATCH_CRON_INTRADAY` | `0 0/5 * * * MON-FRI` | 盘中快报 |
 | `WATCH_CRON_CLOSE` | `0 5 15 * * MON-FRI` | 收盘复盘 |
 | `WATCH_CRON_SCREENER` | `0 20 15 * * MON-FRI` | 智能选股 |
@@ -262,9 +265,25 @@ com.stock.watcher
 </details>
 
 <details>
+<summary><b>数据库相关（MySQL）</b></summary>
+
+应用启动时**自动创建** `stock_watcher` 库与 `watch_pool` / `quote_history` 表（幂等脚本），无需手动初始化。
+
+- 连接失败时应用**照常运行**（观察池回落到本地缓存），仅持久化接口报错
+- 账号密码通过 `DB_USERNAME` / `DB_PASSWORD` 环境变量覆盖
+- Docker 部署时可在 `docker-compose.yml` 中加一个 `mysql:8` 服务（示例已注释在内）
+
+```sql
+-- 核心表结构（自动生成）
+watch_pool     观察池：code(唯一) / name / created_at
+quote_history  行情快照：code / price / change_pct / score / snap_date
+```
+</details>
+
+<details>
 <summary><b>想重置学习模型？</b></summary>
 
-删除 `data/` 目录下 `history.csv` 与 `model_state.json` 后重启。
+删除 `data/model_state.json`（权重文件），并执行 `TRUNCATE TABLE learn_sample` 清空样本表，重启后回到默认权重。
 </details>
 
 ## 🗺️ Roadmap

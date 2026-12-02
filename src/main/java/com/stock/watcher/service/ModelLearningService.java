@@ -4,13 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,7 +19,7 @@ import java.util.Map;
 /**
  * 模型自学习服务（在线权重自适应）
  *
- * 原理：每天评分后把 (日期, 代码, 各因子分, 总分) 追加写入 data/history.csv；
+ * 原理：每天评分后把 (日期, 代码, 各因子分, 总分) 写入 MySQL learn_sample 表；
  * 次日运行时回看昨日样本，用腾讯行情拉取其今日实际涨跌，判定预测对错；
  * 按"各因子在预测正确样本中的命中率"微调权重（学习率0.05，权重钳制在0.10~0.60），
  * 持久化到 data/model_state.json。样本越多权重越贴近本池子的真实规律。
@@ -33,7 +33,6 @@ public class ModelLearningService {
     private static final Logger log = LoggerFactory.getLogger(ModelLearningService.class);
 
     private static final Path DATA_DIR = Path.of("data");
-    private static final Path HISTORY_CSV = DATA_DIR.resolve("history.csv");
     private static final Path MODEL_STATE = DATA_DIR.resolve("model_state.json");
 
     /** 学习率：每日权重修正幅度上限 */
@@ -44,6 +43,7 @@ public class ModelLearningService {
     private static final List<String> FACTORS = List.of("fund", "trend", "volume", "market");
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private final JdbcTemplate jdbcTemplate;
 
     /** 权重（内存缓存，启动时从磁盘加载/初始化） */
     private Map<String, Double> weights;
@@ -52,7 +52,8 @@ public class ModelLearningService {
     private int evaluatedSamples;
     private int correctPredictions;
 
-    public ModelLearningService() {
+    public ModelLearningService(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
         this.weights = loadOrDefault();
         loadStats();
     }
@@ -70,33 +71,36 @@ public class ModelLearningService {
     }
 
     /**
-     * 记录当日评分样本（收盘后调用）
+     * 记录当日评分样本（收盘后调用，写入 MySQL learn_sample 表）
      */
     public synchronized void record(String date, String code, String name, Map<String, Double> factors, double total) {
         try {
-            Files.createDirectories(DATA_DIR);
-            String line = String.format("%s,%s,%s,%.1f,%.1f,%.1f,%.1f,%.1f%n",
+            jdbcTemplate.update(
+                    "INSERT INTO learn_sample (snap_date, code, name, fund_score, trend_score, volume_score, market_score, total_score) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    + "ON DUPLICATE KEY UPDATE name = VALUES(name), fund_score = VALUES(fund_score), trend_score = VALUES(trend_score), "
+                    + "volume_score = VALUES(volume_score), market_score = VALUES(market_score), total_score = VALUES(total_score)",
                     date, code, name,
                     factors.getOrDefault("fund", 0.0),
                     factors.getOrDefault("trend", 0.0),
                     factors.getOrDefault("volume", 0.0),
                     factors.getOrDefault("market", 0.0),
                     total);
-            Files.writeString(HISTORY_CSV, line, StandardCharsets.UTF_8,
-                    Files.exists(HISTORY_CSV) ? StandardOpenOption.APPEND : StandardOpenOption.CREATE);
-        } catch (IOException e) {
-            log.error("写入评分历史失败: {}", e.getMessage());
+        } catch (Exception e) {
+            log.error("写入评分样本失败: {}", e.getMessage());
         }
     }
 
     /**
-     * 自学习：用昨日样本的实际涨跌修正权重
+     * 自学习：用昨日样本的实际涨跌修正权重，并把实际结果回写数据库
      *
-     * @param yesterdayCodes 昨日评分样本 (code -> 昨日各因子分)
-     * @param todayPct       (code -> 今日实际涨跌幅%)
-     * @param shUp           今日沪指是否上涨（作为基准：跑赢大盘才算预测正确）
+     * @param yesterday       昨日日期（yyyy-MM-dd）
+     * @param yesterdayCodes  昨日评分样本 (code -> 昨日各因子分)
+     * @param todayPct        (code -> 今日实际涨跌幅%)
+     * @param shUp            今日沪指是否上涨（作为基准：跑赢大盘才算预测正确）
      */
-    public synchronized Map<String, Object> learn(Map<String, Map<String, Double>> yesterdayCodes,
+    public synchronized Map<String, Object> learn(String yesterday,
+                                                  Map<String, Map<String, Double>> yesterdayCodes,
                                                   Map<String, Double> todayPct,
                                                   boolean shUp) {
         int good = 0;
@@ -116,6 +120,13 @@ public class ModelLearningService {
             }
             boolean hit = pct > (shUp ? 0.5 : 0); // 大盘涨时要求跑赢0.5%，大盘跌时抗跌即可
             evaluatedSamples++;
+            // 实际结果回写 MySQL
+            try {
+                jdbcTemplate.update("UPDATE learn_sample SET actual_change = ?, hit = ? WHERE snap_date = ? AND code = ?",
+                        pct, hit ? 1 : 0, yesterday, entry.getKey());
+            } catch (Exception e) {
+                log.warn("回写样本实际结果失败: {}", e.getMessage());
+            }
             Map<String, Double> f = entry.getValue();
             var target = hit ? hitFactorSum : missFactorSum;
             for (String factor : FACTORS) {
@@ -193,21 +204,23 @@ public class ModelLearningService {
     }
 
     /**
-     * 读取昨日评分样本（供次日学习用），格式同 record 写入的CSV
+     * 读取昨日评分样本（供次日学习用），返回行数组：[date, code, name, fund, trend, volume, market, total]
      */
     public synchronized List<String[]> readYesterdaySamples(String yesterdayDate) {
         List<String[]> rows = new ArrayList<>();
-        if (!Files.exists(HISTORY_CSV)) {
-            return rows;
-        }
         try {
-            for (String line : Files.readAllLines(HISTORY_CSV)) {
-                if (line.startsWith(yesterdayDate + ",")) {
-                    rows.add(line.split(","));
-                }
-            }
-        } catch (IOException e) {
-            log.error("读取评分历史失败: {}", e.getMessage());
+            jdbcTemplate.query(
+                    "SELECT snap_date, code, name, fund_score, trend_score, volume_score, market_score, total_score "
+                    + "FROM learn_sample WHERE snap_date = ? ORDER BY total_score DESC",
+                    rs -> {
+                        rows.add(new String[]{
+                                rs.getString(1), rs.getString(2), rs.getString(3),
+                                rs.getBigDecimal(4).toPlainString(), rs.getBigDecimal(5).toPlainString(),
+                                rs.getBigDecimal(6).toPlainString(), rs.getBigDecimal(7).toPlainString(),
+                                rs.getBigDecimal(8).toPlainString()});
+                    }, yesterdayDate);
+        } catch (Exception e) {
+            log.error("读取评分样本失败: {}", e.getMessage());
         }
         return rows;
     }

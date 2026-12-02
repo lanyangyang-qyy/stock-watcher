@@ -32,52 +32,53 @@ public class MarketController {
     private final EastmoneyScreenerService screenerService;
     private final TechnicalSignalService signalService;
     private final ScoreEngineService scoreEngine;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public MarketController(WatchProperties props,
                             TencentMarketService marketService,
                             EastmoneyScreenerService screenerService,
                             TechnicalSignalService signalService,
-                            ScoreEngineService scoreEngine) {
+                            ScoreEngineService scoreEngine,
+                            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
         this.props = props;
         this.marketService = marketService;
         this.screenerService = screenerService;
         this.signalService = signalService;
         this.scoreEngine = scoreEngine;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
-    private final java.nio.file.Path poolFile = java.nio.file.Paths.get("data", "pool.json");
-    private final com.fasterxml.jackson.databind.ObjectMapper poolMapper = new com.fasterxml.jackson.databind.ObjectMapper();
-
-    /** 观察池清单（服务端持久化：换浏览器/设备均一致） */
+    /** 观察池清单（MySQL 持久化：换浏览器/设备均一致） */
     @GetMapping("/pool")
     public Map<String, Object> getPool() {
-        List<String> codes = new ArrayList<>();
-        try {
-            if (java.nio.file.Files.exists(poolFile)) {
-                codes = poolMapper.readValue(java.nio.file.Files.readString(poolFile),
-                        poolMapper.getTypeFactory().constructCollectionType(List.class, String.class));
-            }
-        } catch (Exception e) {
-            org.slf4j.LoggerFactory.getLogger(MarketController.class).warn("读取观察池失败: {}", e.getMessage());
-        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("codes", codes);
+        try {
+            List<String> codes = jdbcTemplate.queryForList(
+                    "SELECT code FROM watch_pool ORDER BY id", String.class);
+            result.put("codes", codes);
+        } catch (Exception e) {
+            // 数据库不可用时返回空清单（前端回落到本地缓存/默认值）
+            result.put("codes", new ArrayList<>());
+            result.put("error", "数据库不可用: " + e.getMessage());
+        }
         return result;
     }
 
-    /** 保存观察池清单 */
+    /** 保存观察池清单（全量覆盖写入 MySQL） */
     @PostMapping("/pool")
     public Map<String, Object> savePool(@org.springframework.web.bind.annotation.RequestBody Map<String, List<String>> body) {
         Map<String, Object> result = new LinkedHashMap<>();
         try {
-            java.nio.file.Files.createDirectories(poolFile.getParent());
             List<String> codes = body.getOrDefault("codes", new ArrayList<>());
-            java.nio.file.Files.writeString(poolFile, poolMapper.writeValueAsString(codes));
+            jdbcTemplate.update("DELETE FROM watch_pool");
+            for (String code : codes) {
+                jdbcTemplate.update("INSERT INTO watch_pool (code) VALUES (?)", code);
+            }
             result.put("ok", true);
             result.put("count", codes.size());
         } catch (Exception e) {
             result.put("ok", false);
-            result.put("error", e.getMessage());
+            result.put("error", "数据库不可用: " + e.getMessage());
         }
         return result;
     }
