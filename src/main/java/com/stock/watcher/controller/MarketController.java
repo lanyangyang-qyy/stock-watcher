@@ -9,6 +9,7 @@ import com.stock.watcher.service.ScoreEngineService;
 import com.stock.watcher.service.TechnicalSignalService;
 import com.stock.watcher.service.TencentMarketService;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -42,6 +43,43 @@ public class MarketController {
         this.screenerService = screenerService;
         this.signalService = signalService;
         this.scoreEngine = scoreEngine;
+    }
+
+    private final java.nio.file.Path poolFile = java.nio.file.Paths.get("data", "pool.json");
+    private final com.fasterxml.jackson.databind.ObjectMapper poolMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** 观察池清单（服务端持久化：换浏览器/设备均一致） */
+    @GetMapping("/pool")
+    public Map<String, Object> getPool() {
+        List<String> codes = new ArrayList<>();
+        try {
+            if (java.nio.file.Files.exists(poolFile)) {
+                codes = poolMapper.readValue(java.nio.file.Files.readString(poolFile),
+                        poolMapper.getTypeFactory().constructCollectionType(List.class, String.class));
+            }
+        } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger(MarketController.class).warn("读取观察池失败: {}", e.getMessage());
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("codes", codes);
+        return result;
+    }
+
+    /** 保存观察池清单 */
+    @PostMapping("/pool")
+    public Map<String, Object> savePool(@org.springframework.web.bind.annotation.RequestBody Map<String, List<String>> body) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            java.nio.file.Files.createDirectories(poolFile.getParent());
+            List<String> codes = body.getOrDefault("codes", new ArrayList<>());
+            java.nio.file.Files.writeString(poolFile, poolMapper.writeValueAsString(codes));
+            result.put("ok", true);
+            result.put("count", codes.size());
+        } catch (Exception e) {
+            result.put("ok", false);
+            result.put("error", e.getMessage());
+        }
+        return result;
     }
 
     /** 实时行情：可选 codes 参数（逗号分隔）覆盖默认监控清单，供前端动态增删 */

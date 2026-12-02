@@ -82,7 +82,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { get } from '../api'
+import { get, post } from '../api'
 import { showFailToast, showSuccessToast } from 'vant'
 
 const INDEX_CODES = ['sh000001', 'sz399001', 'sz399006', 'sh000688']
@@ -101,9 +101,23 @@ const notice = ref('数据可能延迟，仅供参考，不构成投资建议')
 let timer = null
 let searchTimer = null
 
-// 观察池代码（localStorage 持久化）
+// 观察池代码：服务端持久化（data/pool.json），localStorage 仅作缓存兜底
 const poolCodes = ref(JSON.parse(localStorage.getItem(LS_KEY) || 'null') || [...DEFAULT_POOL])
-const savePool = () => localStorage.setItem(LS_KEY, JSON.stringify(poolCodes.value))
+function savePool() {
+  localStorage.setItem(LS_KEY, JSON.stringify(poolCodes.value))
+  post('/api/pool', { codes: poolCodes.value }) // 同步到后端，换浏览器/设备不丢
+}
+
+// 启动时优先从后端读取（后端没有记录再用本地缓存/默认值）
+async function loadPool() {
+  try {
+    const data = await get('/api/pool')
+    if (data.codes && data.codes.length) {
+      poolCodes.value = data.codes
+      localStorage.setItem(LS_KEY, JSON.stringify(poolCodes.value))
+    }
+  } catch { /* 后端不可用时用本地缓存 */ }
+}
 
 const allCodes = computed(() => [...INDEX_CODES, ...poolCodes.value])
 const indices = computed(() => quotes.value.filter((q) => INDEX_CODES.includes(q.tencentCode)))
@@ -212,7 +226,8 @@ function sparkPoints(closes) {
     .join(' ')
 }
 
-onMounted(() => {
+onMounted(async () => {
+  await loadPool() // 先取服务端观察池，再查行情
   load()
   timer = setInterval(load, 60000)
 })
