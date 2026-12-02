@@ -141,6 +141,34 @@ frontend/
 ```
 
 后端对应接口：`/api/quotes`（实时行情）、`/api/analysis`（选股+评分，已开 CORS）。
+
+## 📦 打包成应用
+
+### iPhone / 安卓手机（PWA，免签名免账号）
+
+手机与电脑同一 WiFi，浏览器访问 `http://电脑IP:5173`：
+
+- **iPhone Safari**：分享 → 添加到主屏幕 → 得到全屏 App（图标/启动屏齐全）
+- **Android Chrome**：菜单 → 添加到主屏幕 / 安装应用
+
+已内置 PWA（`vite-plugin-pwa`）：Service Worker 离线缓存、自动更新、自定义 K 线图标。
+
+### Windows 桌面（Electron → exe 安装包）
+
+```bash
+cd frontend
+npm install        # 首次需下载 electron（约200MB，耐心等待）
+npm run electron:dev    # 开发预览：弹出桌面窗口
+npm run electron:build  # 打包：生成 dist_electron/*.exe 安装包
+```
+
+Electron 壳默认连接本机后端 `http://localhost:8806`（见 `electron/preload.cjs`），后端部署到云服务器后改成服务器地址即可。
+
+> ⚠️ 注意：App 只是壳，后端必须在线才能出数据。局域网模式要求电脑开机；想随时随地访问请把后端部署到云服务器（`docker-compose.yml` 一键）。
+
+### iOS 真原生 .ipa？
+
+需要 Mac + Xcode + 苹果开发者账号（$99/年）。没有 Mac 的替代方案就是上述 PWA，体验接近原生。
 | 盘中快报 | 自动（交易时段每 5 分钟） |
 | 智能选股 | 自动（交易日 15:20） |
 
