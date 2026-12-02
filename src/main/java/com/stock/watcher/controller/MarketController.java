@@ -32,20 +32,20 @@ public class MarketController {
     private final EastmoneyScreenerService screenerService;
     private final TechnicalSignalService signalService;
     private final ScoreEngineService scoreEngine;
-    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final com.stock.watcher.mapper.WatchPoolMapper watchPoolMapper;
 
     public MarketController(WatchProperties props,
                             TencentMarketService marketService,
                             EastmoneyScreenerService screenerService,
                             TechnicalSignalService signalService,
                             ScoreEngineService scoreEngine,
-                            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+                            com.stock.watcher.mapper.WatchPoolMapper watchPoolMapper) {
         this.props = props;
         this.marketService = marketService;
         this.screenerService = screenerService;
         this.signalService = signalService;
         this.scoreEngine = scoreEngine;
-        this.jdbcTemplate = jdbcTemplate;
+        this.watchPoolMapper = watchPoolMapper;
     }
 
     /** 观察池清单（MySQL 持久化：换浏览器/设备均一致） */
@@ -53,8 +53,10 @@ public class MarketController {
     public Map<String, Object> getPool() {
         Map<String, Object> result = new LinkedHashMap<>();
         try {
-            List<String> codes = jdbcTemplate.queryForList(
-                    "SELECT code FROM watch_pool ORDER BY id", String.class);
+            List<String> codes = watchPoolMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.stock.watcher.model.WatchPool>()
+                            .orderByAsc("id"))
+                    .stream().map(com.stock.watcher.model.WatchPool::getCode).toList();
             result.put("codes", codes);
         } catch (Exception e) {
             // 数据库不可用时返回空清单（前端回落到本地缓存/默认值）
@@ -70,9 +72,11 @@ public class MarketController {
         Map<String, Object> result = new LinkedHashMap<>();
         try {
             List<String> codes = body.getOrDefault("codes", new ArrayList<>());
-            jdbcTemplate.update("DELETE FROM watch_pool");
+            watchPoolMapper.delete(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<>());
             for (String code : codes) {
-                jdbcTemplate.update("INSERT INTO watch_pool (code) VALUES (?)", code);
+                com.stock.watcher.model.WatchPool row = new com.stock.watcher.model.WatchPool();
+                row.setCode(code);
+                watchPoolMapper.insert(row);
             }
             result.put("ok", true);
             result.put("count", codes.size());

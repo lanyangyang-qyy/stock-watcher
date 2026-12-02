@@ -1,16 +1,20 @@
 package com.stock.watcher.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.stock.watcher.mapper.LearnSampleMapper;
+import com.stock.watcher.model.LearnSample;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,7 +47,7 @@ public class ModelLearningService {
     private static final List<String> FACTORS = List.of("fund", "trend", "volume", "market");
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final JdbcTemplate jdbcTemplate;
+    private final LearnSampleMapper learnSampleMapper;
 
     /** 权重（内存缓存，启动时从磁盘加载/初始化） */
     private Map<String, Double> weights;
@@ -52,8 +56,8 @@ public class ModelLearningService {
     private int evaluatedSamples;
     private int correctPredictions;
 
-    public ModelLearningService(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+    public ModelLearningService(LearnSampleMapper learnSampleMapper) {
+        this.learnSampleMapper = learnSampleMapper;
         this.weights = loadOrDefault();
         loadStats();
     }
@@ -71,21 +75,30 @@ public class ModelLearningService {
     }
 
     /**
-     * 记录当日评分样本（收盘后调用，写入 MySQL learn_sample 表）
+     * 记录当日评分样本（收盘后调用，写入 MySQL learn_sample 表，同日同代码幂等）
      */
     public synchronized void record(String date, String code, String name, Map<String, Double> factors, double total) {
         try {
-            jdbcTemplate.update(
-                    "INSERT INTO learn_sample (snap_date, code, name, fund_score, trend_score, volume_score, market_score, total_score) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                    + "ON DUPLICATE KEY UPDATE name = VALUES(name), fund_score = VALUES(fund_score), trend_score = VALUES(trend_score), "
-                    + "volume_score = VALUES(volume_score), market_score = VALUES(market_score), total_score = VALUES(total_score)",
-                    date, code, name,
-                    factors.getOrDefault("fund", 0.0),
-                    factors.getOrDefault("trend", 0.0),
-                    factors.getOrDefault("volume", 0.0),
-                    factors.getOrDefault("market", 0.0),
-                    total);
+            LocalDate snapDate = LocalDate.parse(date);
+            LearnSample exist = learnSampleMapper.selectOne(new LambdaQueryWrapper<LearnSample>()
+                    .eq(LearnSample::getSnapDate, snapDate)
+                    .eq(LearnSample::getCode, code));
+            if (exist == null) {
+                exist = new LearnSample();
+                exist.setSnapDate(snapDate);
+                exist.setCode(code);
+            }
+            exist.setName(name);
+            exist.setFundScore(BigDecimal.valueOf(factors.getOrDefault("fund", 0.0)));
+            exist.setTrendScore(BigDecimal.valueOf(factors.getOrDefault("trend", 0.0)));
+            exist.setVolumeScore(BigDecimal.valueOf(factors.getOrDefault("volume", 0.0)));
+            exist.setMarketScore(BigDecimal.valueOf(factors.getOrDefault("market", 0.0)));
+            exist.setTotalScore(BigDecimal.valueOf(total));
+            if (exist.getId() == null) {
+                learnSampleMapper.insert(exist);
+            } else {
+                learnSampleMapper.updateById(exist);
+            }
         } catch (Exception e) {
             log.error("写入评分样本失败: {}", e.getMessage());
         }
@@ -122,8 +135,14 @@ public class ModelLearningService {
             evaluatedSamples++;
             // 实际结果回写 MySQL
             try {
-                jdbcTemplate.update("UPDATE learn_sample SET actual_change = ?, hit = ? WHERE snap_date = ? AND code = ?",
-                        pct, hit ? 1 : 0, yesterday, entry.getKey());
+                LearnSample sample = learnSampleMapper.selectOne(new LambdaQueryWrapper<LearnSample>()
+                        .eq(LearnSample::getSnapDate, LocalDate.parse(yesterday))
+                        .eq(LearnSample::getCode, entry.getKey()));
+                if (sample != null) {
+                    sample.setActualChange(BigDecimal.valueOf(pct));
+                    sample.setHit(hit);
+                    learnSampleMapper.updateById(sample);
+                }
             } catch (Exception e) {
                 log.warn("回写样本实际结果失败: {}", e.getMessage());
             }
@@ -209,16 +228,16 @@ public class ModelLearningService {
     public synchronized List<String[]> readYesterdaySamples(String yesterdayDate) {
         List<String[]> rows = new ArrayList<>();
         try {
-            jdbcTemplate.query(
-                    "SELECT snap_date, code, name, fund_score, trend_score, volume_score, market_score, total_score "
-                    + "FROM learn_sample WHERE snap_date = ? ORDER BY total_score DESC",
-                    rs -> {
-                        rows.add(new String[]{
-                                rs.getString(1), rs.getString(2), rs.getString(3),
-                                rs.getBigDecimal(4).toPlainString(), rs.getBigDecimal(5).toPlainString(),
-                                rs.getBigDecimal(6).toPlainString(), rs.getBigDecimal(7).toPlainString(),
-                                rs.getBigDecimal(8).toPlainString()});
-                    }, yesterdayDate);
+            List<LearnSample> list = learnSampleMapper.selectList(new LambdaQueryWrapper<LearnSample>()
+                    .eq(LearnSample::getSnapDate, LocalDate.parse(yesterdayDate))
+                    .orderByDesc(LearnSample::getTotalScore));
+            for (LearnSample s : list) {
+                rows.add(new String[]{
+                        yesterdayDate, s.getCode(), s.getName(),
+                        s.getFundScore().toPlainString(), s.getTrendScore().toPlainString(),
+                        s.getVolumeScore().toPlainString(), s.getMarketScore().toPlainString(),
+                        s.getTotalScore().toPlainString()});
+            }
         } catch (Exception e) {
             log.error("读取评分样本失败: {}", e.getMessage());
         }

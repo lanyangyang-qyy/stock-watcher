@@ -1,7 +1,9 @@
 package com.stock.watcher.scheduler;
 
 import com.stock.watcher.config.WatchProperties;
+import com.stock.watcher.mapper.QuoteHistoryMapper;
 import com.stock.watcher.model.Quote;
+import com.stock.watcher.model.QuoteHistory;
 import com.stock.watcher.model.ScreenerStock;
 import com.stock.watcher.model.StockScore;
 import com.stock.watcher.service.EastmoneyScreenerService;
@@ -40,7 +42,7 @@ public class DailyScreenerScheduler {
     private final ModelLearningService learningService;
     private final TencentMarketService marketService;
     private final NotifyService notifyService;
-    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final QuoteHistoryMapper quoteHistoryMapper;
 
     public DailyScreenerScheduler(WatchProperties props,
                                   EastmoneyScreenerService screenerService,
@@ -49,7 +51,7 @@ public class DailyScreenerScheduler {
                                   ModelLearningService learningService,
                                   TencentMarketService marketService,
                                   NotifyService notifyService,
-                                  org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+                                  QuoteHistoryMapper quoteHistoryMapper) {
         this.props = props;
         this.screenerService = screenerService;
         this.signalService = signalService;
@@ -57,7 +59,7 @@ public class DailyScreenerScheduler {
         this.learningService = learningService;
         this.marketService = marketService;
         this.notifyService = notifyService;
-        this.jdbcTemplate = jdbcTemplate;
+        this.quoteHistoryMapper = quoteHistoryMapper;
     }
 
     @Scheduled(cron = "${watch.cron-screener:0 20 15 * * MON-FRI}")
@@ -128,9 +130,14 @@ public class DailyScreenerScheduler {
             learningService.record(today, sc.getCode(), sc.getName(), sc.getFactors(), sc.getTotal());
             ScreenerStock s = stockMap.get(sc.getCode());
             try {
-                jdbcTemplate.update("INSERT INTO quote_history (code, name, price, change_pct, score, snap_date) VALUES (?, ?, ?, ?, ?, ?)",
-                        sc.getCode(), sc.getName(), s != null ? s.getPrice() : 0,
-                        s != null ? s.getChangePct() : 0, sc.getTotal(), today);
+                QuoteHistory row = new QuoteHistory();
+                row.setCode(sc.getCode());
+                row.setName(sc.getName());
+                row.setPrice(s != null ? java.math.BigDecimal.valueOf(s.getPrice()) : java.math.BigDecimal.ZERO);
+                row.setChangePct(s != null ? java.math.BigDecimal.valueOf(s.getChangePct()) : java.math.BigDecimal.ZERO);
+                row.setScore(java.math.BigDecimal.valueOf(sc.getTotal()));
+                row.setSnapDate(LocalDate.now());
+                quoteHistoryMapper.insert(row);
             } catch (Exception e) {
                 log.warn("选股结果归档失败 {}: {}", sc.getCode(), e.getMessage());
             }
